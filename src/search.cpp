@@ -2232,7 +2232,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     assert(PvNode || (alpha == beta - 1));
 
     // Check if we have an upcoming move that draws by repetition
-    if (alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
+    const bool canRepeat = alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply);
+    if (canRepeat)
     {
         alpha = value_draw(nodes);
         if (alpha >= beta)
@@ -2323,8 +2324,12 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             ss->staticEval = bestValue =
               to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
-            // ttValue can be used as a better position evaluation
-            if (is_valid(ttData.value) && !is_decisive(ttData.value)
+            // ttValue can be used as a better position evaluation. Mate scores are
+            // included: PV nodes have no TT cutoff, so a known mate would be lost here.
+            // A side that can repeat the position is not mated.
+            if (is_valid(ttData.value)
+                && (!is_decisive(ttData.value)
+                    || (is_mate_or_mated(ttData.value) && !(canRepeat && is_loss(ttData.value))))
                 && (ttData.bound & (ttData.value > bestValue ? BOUND_LOWER : BOUND_UPPER)))
                 bestValue = ttData.value;
         }
@@ -2474,6 +2479,11 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     if (!is_decisive(bestValue) && bestValue > beta)
         bestValue = (QsFailHighWeight * bestValue + (1024 - QsFailHighWeight) * beta) / 1024;
+
+    // Keep the entry that supplied an unchanged mate score: its bound is right
+    // and its depth is greater.
+    if (!bestMove && is_mate_or_mated(bestValue) && bestValue == ttData.value)
+        return bestValue;
 
     // Save gathered info in transposition table. The static evaluation
     // is saved as it was before adjustment by correction history.
